@@ -1,0 +1,899 @@
+import React, { useState, useEffect, useMemo, useRef, memo } from 'react';
+import { Book, Brain, Volume2, RotateCw, CheckCircle2, XCircle, ChevronLeft, ChevronRight, PartyPopper, Home, X, Sparkles, MessageSquare, Lightbulb, RefreshCcw, Check, HelpCircle, Wand2, LogOut, Edit3, Plus, Trash2, Save, Clock, Search, Info, List, Zap, FileUp, Loader2, ArrowRight, Sparkle } from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, query, addDoc, deleteDoc, updateDoc, writeBatch } from 'firebase/firestore';
+
+const apiKey = "";
+
+// Firebase Configuration
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'english-master-b1';
+
+// Initial data for new users
+const INITIAL_VOCABULARY = [
+  {
+    id: "1",
+    word: "Ambition",
+    translation: "Амбиция",
+    example: "His ambition is to become a successful architect.",
+    exampleTranslation: "Его амбиция — стать успешным архитектором.",
+    gapSentence: "Her [gap] is to run her own company one day.",
+    gapSentenceTranslation: "Ее амбиция — когда-нибудь управлять собственной компанией.",
+    correctWord: "ambition",
+    explanation: "'Ambition' используется для описания сильного желания достичь успеха или целей."
+  }
+];
+
+// Dictionary Modal Component
+const DictionaryWindow = ({ 
+  isOpen, 
+  onClose, 
+  vocabularyData, 
+  isAddingWord, 
+  setIsAddingWord, 
+  editingId, 
+  searchQuery, 
+  setSearchQuery, 
+  newWordData, 
+  setNewWordData, 
+  handleSaveWord, 
+  deleteWord, 
+  editWord, 
+  resetWordForm,
+  playAudio,
+  handleFileUpload,
+  isUploading,
+  isGeneratingAI,
+  handleAIFill
+}) => {
+  const firstInputRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (isAddingWord && firstInputRef.current) {
+      const timer = setTimeout(() => {
+        firstInputRef.current.focus();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [isAddingWord]);
+
+  const filteredVocabulary = useMemo(() => {
+    return vocabularyData.filter(item => 
+      item.word.toLowerCase().includes(searchQuery.toLowerCase()) || 
+      item.translation.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  }, [vocabularyData, searchQuery]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className={`fixed inset-0 z-[60] flex items-center justify-center transition-all duration-300`}>
+      <div className="absolute inset-0 bg-[#1A1C3D]/80 backdrop-blur-md" onClick={onClose} />
+      
+      <div className={`relative w-full h-full sm:w-10/12 sm:h-[90vh] bg-white sm:rounded-[40px] shadow-2xl flex flex-col overflow-hidden transition-transform duration-500`}>
+        
+        {/* Header */}
+        <div className="flex items-center justify-between p-5 sm:px-7 border-b bg-white z-10 shrink-0">
+          <div className="flex items-center gap-3">
+             <div className="bg-indigo-50 p-2 rounded-2xl">
+               <Book className="text-[#5C56E1]" size={20} />
+             </div>
+             <div>
+               <h2 className="text-base sm:text-lg font-black text-[#1A1C3D]">Словарь</h2>
+               <p className="text-[9px] text-gray-400 font-bold uppercase tracking-tighter">{vocabularyData.length} слов</p>
+             </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {!isAddingWord && (
+              <>
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  className="hidden" 
+                  accept=".txt" 
+                  onChange={(e) => handleFileUpload(e.target.files[0])}
+                />
+                <button 
+                  onClick={() => fileInputRef.current?.click()} 
+                  disabled={isUploading}
+                  className="flex items-center gap-2 bg-indigo-50 text-[#5C56E1] px-3.5 py-2 rounded-xl font-bold hover:bg-indigo-100 transition-all text-[11px] disabled:opacity-50"
+                >
+                  {isUploading ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
+                  <span className="hidden sm:inline">{isUploading ? 'Загрузка...' : 'Импорт TXT'}</span>
+                </button>
+                <button onClick={() => setIsAddingWord(true)} className="flex items-center gap-2 bg-[#5C56E1] text-white px-3.5 py-2 rounded-xl font-bold shadow-lg shadow-indigo-100 hover:bg-[#4A44C9] transition-all text-[11px]">
+                  <Plus size={14} /> <span className="hidden sm:inline">Добавить</span>
+                </button>
+              </>
+            )}
+            <button onClick={onClose} className="p-2 bg-gray-50 text-gray-400 rounded-xl hover:text-gray-600 hover:bg-gray-100 transition-colors">
+              <X size={18}/>
+            </button>
+          </div>
+        </div>
+
+        {/* Search */}
+        {!isAddingWord && (
+          <div className="px-5 sm:px-7 py-3 border-b bg-gray-50/30 shrink-0">
+            <div className="relative">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
+              <input 
+                type="text" 
+                placeholder="Поиск по словам и переводу..." 
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-10 pr-3 py-2.5 bg-white border border-gray-100 rounded-xl text-[11px] font-medium focus:border-indigo-300 outline-none transition-all"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* List Area */}
+        <div className="flex-1 overflow-y-auto bg-white p-1.5 sm:p-3 scrollbar-thin">
+          {isAddingWord ? (
+            <div className="max-w-xl mx-auto p-5 sm:p-8 space-y-5 animate-in fade-in zoom-in-95 duration-300">
+               <div className="flex items-center justify-center gap-3 mb-4">
+                 <h3 className="text-base font-black text-[#1A1C3D]">{editingId ? 'Редактировать слово' : 'Добавить слово'}</h3>
+                 {/* Магия ИИ теперь доступна и при редактировании */}
+                 <button 
+                  onClick={handleAIFill}
+                  disabled={isGeneratingAI || !newWordData.word.trim()}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${isGeneratingAI ? 'bg-indigo-50 border-indigo-200 text-indigo-400' : 'bg-amber-50 border-amber-200 text-amber-600 hover:bg-amber-100'}`}
+                 >
+                   {isGeneratingAI ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+                   Магия ИИ
+                 </button>
+               </div>
+               
+               <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[8px] font-bold text-gray-400 uppercase tracking-widest ml-3">English Word</label>
+                      <input 
+                        ref={firstInputRef}
+                        value={newWordData.word} 
+                        onChange={e => setNewWordData({...newWordData, word: e.target.value})}
+                        placeholder="Напр. Ambition"
+                        className="w-full p-2.5 bg-gray-50 border-2 border-gray-100 rounded-xl text-center outline-none focus:border-indigo-400 focus:bg-white transition-all text-sm font-bold text-[#2D336B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[8px] font-bold text-gray-400 uppercase tracking-widest ml-3">Перевод</label>
+                      <input 
+                        value={newWordData.translation} 
+                        onChange={e => setNewWordData({...newWordData, translation: e.target.value})}
+                        placeholder={isGeneratingAI ? "Генерация..." : "Напр. Амбиция"}
+                        disabled={isGeneratingAI}
+                        className="w-full p-2.5 bg-gray-50 border-2 border-gray-100 rounded-xl text-center outline-none focus:border-indigo-400 focus:bg-white transition-all text-sm font-bold text-[#2D336B] disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[8px] font-bold text-gray-400 uppercase tracking-widest ml-3">Пример использования</label>
+                    <textarea 
+                      value={newWordData.example} 
+                      onChange={e => setNewWordData({...newWordData, example: e.target.value})}
+                      placeholder={isGeneratingAI ? "Пишем пример..." : "His ambition is to be a doctor..."}
+                      disabled={isGeneratingAI}
+                      className="w-full p-3 bg-gray-50 border-2 border-gray-100 rounded-xl text-center outline-none focus:border-indigo-400 focus:bg-white transition-all text-xs font-medium text-[#2D336B] h-16 resize-none disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[8px] font-bold text-gray-400 uppercase tracking-widest ml-3">Перевод примера</label>
+                    <textarea 
+                      value={newWordData.exampleTranslation} 
+                      onChange={e => setNewWordData({...newWordData, exampleTranslation: e.target.value})}
+                      placeholder={isGeneratingAI ? "Переводим..." : "Его цель — стать врачом..."}
+                      disabled={isGeneratingAI}
+                      className="w-full p-3 bg-gray-50 border-2 border-gray-100 rounded-xl text-center outline-none focus:border-indigo-400 focus:bg-white transition-all text-xs font-medium text-[#2D336B] h-16 resize-none disabled:opacity-60"
+                    />
+                  </div>
+               </div>
+
+               <div className="flex flex-col sm:flex-row gap-2 pt-3">
+                 <button 
+                   onClick={handleSaveWord} 
+                   disabled={isGeneratingAI}
+                   className="flex-1 bg-[#5C56E1] text-white py-3 rounded-xl font-bold shadow-lg shadow-indigo-100 hover:bg-[#4A44C9] transition-all flex items-center justify-center gap-2 active:scale-[0.98] text-sm disabled:opacity-50"
+                 >
+                   <Save size={16} /> Сохранить
+                 </button>
+                 <button 
+                   onClick={resetWordForm} 
+                   className="px-5 py-3 bg-gray-100 text-gray-500 rounded-xl font-bold hover:bg-gray-200 transition-all text-xs"
+                 >
+                   Отмена
+                 </button>
+               </div>
+            </div>
+          ) : (
+            <div className="max-w-4xl mx-auto space-y-1 px-1.5">
+              {filteredVocabulary.length === 0 ? (
+                 <div className="text-center py-20 flex flex-col items-center gap-3">
+                   <div className="bg-gray-50 p-5 rounded-full"><Book size={40} className="text-gray-200" /></div>
+                   <p className="text-xs text-gray-400 font-bold">Ничего не найдено</p>
+                 </div>
+              ) : (
+                filteredVocabulary.map((item, idx) => (
+                  <div key={item.id} className="group flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-white hover:bg-indigo-50/50 rounded-2xl transition-all border-b border-gray-50 last:border-none">
+                    <div className="flex items-start gap-3">
+                      <div className="text-[9px] font-bold text-gray-300 w-4 pt-1.5">{idx + 1}</div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-black text-[#1A1C3D]">{item.word}</span>
+                          <span className="text-xs font-medium text-gray-400">— {item.translation}</span>
+                          <button 
+                            onClick={() => playAudio(item.word)}
+                            className="p-1 text-gray-300 hover:text-indigo-400 transition-colors"
+                          >
+                            <Volume2 size={14} />
+                          </button>
+                        </div>
+                        {item.example && (
+                          <div className="mt-1.5 pl-3 border-l-2 border-indigo-100">
+                             <p className="text-[11px] italic text-[#2D336B] opacity-80 leading-relaxed font-medium">"{item.example}"</p>
+                             {item.exampleTranslation && (
+                               <p className="text-[10px] text-indigo-400/70 mt-0.5 font-medium">— {item.exampleTranslation}</p>
+                             )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 mt-3 sm:mt-0 ml-7 sm:ml-0 opacity-0 group-hover:opacity-100 transition-all transform translate-x-2 group-hover:translate-x-0">
+                      <button onClick={() => editWord(item)} className="p-2 text-gray-400 hover:text-indigo-500 hover:bg-white rounded-lg transition-all shadow-sm border border-transparent hover:border-indigo-100"><Edit3 size={16}/></button>
+                      <button onClick={() => deleteWord(item.id)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-white rounded-lg transition-all shadow-sm border border-transparent hover:border-red-100"><Trash2 size={16}/></button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [screen, setScreen] = useState('home'); 
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [vocabularyData, setVocabularyData] = useState(INITIAL_VOCABULARY);
+  const [grammarData, setGrammarData] = useState([]);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [inputValue, setInputValue] = useState('');
+  const [practiceResult, setPracticeResult] = useState(null); 
+  const [isFinished, setIsFinished] = useState(false);
+  const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+  const [isGeneratingTask, setIsGeneratingTask] = useState(false);
+  const [isGeneratingAI, setIsGeneratingAI] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  
+  // Word state management
+  const [isAddingWord, setIsAddingWord] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [newWordData, setNewWordData] = useState({
+    word: '',
+    translation: '',
+    example: '',
+    exampleTranslation: ''
+  });
+
+  // Authentication Setup
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Auth error:", err);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Real-time Cloud Sync
+  useEffect(() => {
+    if (!user) return;
+    const vocabRef = collection(db, 'artifacts', appId, 'public', 'data', 'vocabulary'); 
+    const unsubscribe = onSnapshot(vocabRef, (snapshot) => {
+      const cloudData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      if (cloudData.length > 0) {
+        setVocabularyData(cloudData);
+      } else {
+        setVocabularyData(INITIAL_VOCABULARY);
+      }
+    }, (err) => {
+      console.error("Cloud sync error:", err);
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  // Grammar Generator Trigger
+  useEffect(() => {
+    if (screen === 'grammar' && grammarData.length === 0) {
+      generateAiGrammarTask(true);
+    }
+  }, [screen]);
+
+  const playAudio = (text) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleAIFill = async () => {
+    if (!newWordData.word.trim()) return;
+    setIsGeneratingAI(true);
+
+    try {
+      const prompt = `Provide the following for the English word "${newWordData.word}":
+      1. Russian translation (1-3 words).
+      2. One natural example sentence in English (B1 level).
+      3. Russian translation of that sentence.
+      Return ONLY JSON format: { "translation": "...", "example": "...", "exampleTranslation": "..." }`;
+
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+
+      if (!response.ok) throw new Error('AI fill failed');
+      const result = await response.json();
+      const aiData = JSON.parse(result.candidates?.[0]?.content?.parts?.[0]?.text);
+      
+      setNewWordData(prev => ({
+        ...prev,
+        translation: aiData.translation,
+        example: aiData.example,
+        exampleTranslation: aiData.exampleTranslation
+      }));
+    } catch (error) {
+      console.error("AI Error:", error);
+    } finally {
+      setIsGeneratingAI(false);
+    }
+  };
+
+  const generateAiGrammarTask = async (isB1 = false) => {
+    setIsGeneratingTask(true);
+    setPracticeResult(null);
+    setInputValue('');
+    
+    let retries = 0;
+    const maxRetries = 5;
+
+    const fetchTask = async () => {
+      const levelPrompt = isB1 
+        ? "Focus on B1 Intermediate topics (Present Perfect, Passive Voice, Conditionals, Modals for probability)." 
+        : "General English grammar.";
+
+      const prompt = `Generate a unique English grammar exercise. ${levelPrompt}
+      Return ONLY JSON: {
+        "context": "Description of when this specific tense is used in Russian", 
+        "sentence": "sentence with [gap]", 
+        "sentenceTranslation": "Russian translation", 
+        "infinitive": "verb in brackets", 
+        "correctAnswer": "correct verb form", 
+        "marker": "The name of the English Tense", 
+        "explanation": "Brief grammatical hint in Russian"
+      }`;
+      
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
+        })
+      });
+
+      if (!response.ok) throw new Error('API request failed');
+      const result = await response.json();
+      const newTask = JSON.parse(result.candidates?.[0]?.content?.parts?.[0]?.text);
+      setGrammarData([{ ...newTask, id: Date.now() }]);
+      setCurrentIndex(0);
+    };
+
+    const attempt = async () => {
+      try {
+        await fetchTask();
+      } catch (error) {
+        if (retries < maxRetries) {
+          retries++;
+          const delay = Math.pow(2, retries) * 1000;
+          setTimeout(attempt, delay);
+        } else {
+          setIsGeneratingTask(false);
+        }
+      } finally {
+        if (retries === 0 || retries >= maxRetries) setIsGeneratingTask(false);
+      }
+    };
+
+    attempt();
+  };
+
+  const handleFileUpload = async (file) => {
+    if (!file || !user) return;
+    setIsUploading(true);
+
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const text = e.target.result;
+        const lines = text.split('\n').filter(line => line.trim() !== '');
+        
+        const vocabRef = collection(db, 'artifacts', appId, 'public', 'data', 'vocabulary');
+        
+        for (const line of lines) {
+          const parts = line.split(';').map(s => s.trim());
+          if (parts.length >= 2) {
+            const [word, translation, example, exampleTranslation] = parts;
+            
+            const wordToSave = {
+              word,
+              translation,
+              example: example || '',
+              exampleTranslation: exampleTranslation || '',
+              gapSentence: example ? example.toLowerCase().replace(word.toLowerCase(), '[gap]') : '[gap]',
+              gapSentenceTranslation: exampleTranslation || '',
+              correctWord: word,
+              explanation: `Слово "${word}" переводится как "${translation}".`,
+              createdAt: new Date().toISOString()
+            };
+            
+            await addDoc(vocabRef, wordToSave);
+          }
+        }
+      } catch (err) {
+        console.error("Upload process error:", err);
+      } finally {
+        setIsUploading(false);
+        const fileInput = document.querySelector('input[type="file"]');
+        if (fileInput) fileInput.value = "";
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleSaveWord = async () => {
+    if (!user || !newWordData.word || !newWordData.translation) return;
+
+    const wordToSave = {
+      ...newWordData,
+      gapSentence: newWordData.example ? newWordData.example.toLowerCase().replace(newWordData.word.toLowerCase(), '[gap]') : '[gap]',
+      gapSentenceTranslation: newWordData.exampleTranslation || '',
+      correctWord: newWordData.word,
+      explanation: `Слово "${newWordData.word}" переводится как "${newWordData.translation}".`,
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      if (editingId) {
+        const wordRef = doc(db, 'artifacts', appId, 'public', 'data', 'vocabulary', editingId);
+        await updateDoc(wordRef, wordToSave);
+      } else {
+        const vocabRef = collection(db, 'artifacts', appId, 'public', 'data', 'vocabulary');
+        await addDoc(vocabRef, { ...wordToSave, createdAt: new Date().toISOString() });
+      }
+      resetWordForm();
+    } catch (err) {
+      console.error("Save error:", err);
+    }
+  };
+
+  const deleteWord = async (id) => {
+    if (!user) return;
+    try {
+      const wordRef = doc(db, 'artifacts', appId, 'public', 'data', 'vocabulary', id);
+      await deleteDoc(wordRef);
+    } catch (err) {
+      console.error("Delete error:", err);
+    }
+  };
+
+  const editWord = (item) => {
+    setNewWordData({
+      word: item.word,
+      translation: item.translation,
+      example: item.example,
+      exampleTranslation: item.exampleTranslation || ''
+    });
+    setEditingId(item.id);
+    setIsAddingWord(true);
+  };
+
+  const resetWordForm = () => {
+    setNewWordData({ word: '', translation: '', example: '', exampleTranslation: '' });
+    setEditingId(null);
+    setIsAddingWord(false);
+  };
+
+  const handleCheckGrammar = () => {
+    const current = grammarData[currentIndex];
+    const isCorrect = inputValue.toLowerCase().trim() === current.correctAnswer.toLowerCase();
+    if (isCorrect) {
+      setPracticeResult({ status: 'correct', feedback: 'Верно!' });
+    } else {
+      setPracticeResult({ status: 'wrong', feedback: current.explanation });
+    }
+  };
+
+  const handleCheckPractice = () => {
+    const current = vocabularyData[currentIndex];
+    if (inputValue.toLowerCase().trim() === (current.correctWord || current.word).toLowerCase()) {
+      setPracticeResult({status:'correct', feedback: 'Верно!'});
+    } else {
+      setPracticeResult({status:'wrong', feedback:`Ответ: ${current.correctWord || current.word}`});
+    }
+  };
+
+  const nextItem = async (dataType) => {
+    setIsFlipped(false);
+    setPracticeResult(null);
+    setInputValue('');
+    if (dataType === 'grammar') {
+      await generateAiGrammarTask(false);
+    } else {
+      if (currentIndex < vocabularyData.length - 1) setCurrentIndex(prev => prev + 1);
+      else setIsFinished(true);
+    }
+  };
+
+  const restartSession = () => {
+    setCurrentIndex(0);
+    setIsFinished(false);
+    setPracticeResult(null);
+    setInputValue('');
+    setIsFlipped(false);
+  };
+
+  const practiceOptions = useMemo(() => {
+    if (vocabularyData.length === 0 || screen !== 'practice') return [];
+    const current = vocabularyData[currentIndex];
+    if (!current) return [];
+    const correct = current.word;
+    const others = vocabularyData
+      .filter(v => v.word !== correct)
+      .sort(() => 0.5 - Math.random())
+      .slice(0, 3)
+      .map(v => v.word);
+    return [correct, ...others].sort(() => 0.5 - Math.random());
+  }, [currentIndex, vocabularyData, screen]);
+
+  // Screen Components
+  const HomeScreen = () => (
+    <div className="max-w-2xl mx-auto p-4 space-y-6">
+      <div className="flex justify-between items-start mb-6">
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2">
+            <div className="bg-[#5C56E1] text-white font-bold px-2 py-1 rounded-lg text-sm">B1</div>
+            <div className="flex flex-col leading-tight">
+              <h1 className="text-lg font-bold text-[#1A1C3D]">EnglishMaster</h1>
+              <span className="text-[10px] text-gray-400 font-medium">by Ilya Bagirov</span>
+            </div>
+          </div>
+        </div>
+        <button onClick={() => setIsDictionaryOpen(true)} className="p-2 bg-white shadow rounded-full border border-gray-100 transition-transform hover:scale-105 relative">
+          <Book className="text-[#5C56E1]" size={20} />
+          {vocabularyData.length > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold h-4 w-4 flex items-center justify-center rounded-full border-2 border-white">{vocabularyData.length}</span>}
+        </button>
+      </div>
+      
+      <h2 className="text-2xl font-bold text-[#2D336B] text-center mb-6">С чего начнем сегодня?</h2>
+      
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div onClick={() => setScreen('cards')} className="group bg-white p-6 rounded-[28px] shadow-sm hover:shadow-md transition-all cursor-pointer border border-gray-50 flex flex-col items-start">
+          <div className="bg-blue-50 p-3 rounded-xl mb-4 text-[#5C56E1] group-hover:scale-110 transition-transform"><Book size={24} /></div>
+          <h3 className="text-lg font-bold mb-1">Карточки</h3>
+          <p className="text-xs text-gray-400">Изучаем новые слова</p>
+        </div>
+        
+        <div onClick={() => setScreen('practice')} className="group bg-white p-6 rounded-[28px] shadow-sm hover:shadow-md transition-all cursor-pointer border border-gray-50 flex flex-col items-start">
+          <div className="bg-green-50 p-3 rounded-xl mb-4 text-green-500 group-hover:scale-110 transition-transform"><Brain size={24} /></div>
+          <h3 className="text-lg font-bold mb-1">Практика</h3>
+          <p className="text-xs text-gray-400">Тренируем слова в контексте</p>
+        </div>
+        
+        <div onClick={() => setScreen('grammar')} className="bg-[#2D2A8E] p-8 rounded-[28px] shadow-md text-white col-span-1 md:col-span-2 relative overflow-hidden cursor-pointer hover:bg-[#3431A3] transition-colors group">
+          <div className="bg-white/10 p-3 rounded-xl w-fit mb-4 group-hover:rotate-12 transition-transform"><Sparkles size={24} className="text-white" /></div>
+          <div className="relative z-10">
+              <h3 className="text-xl font-bold mb-1">Грамматика с AI</h3>
+              <p className="text-white/60 text-xs">Интерактивные упражнения</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const GrammarScreen = () => {
+    if (isFinished) return <FinishedScreen />;
+    if (isGeneratingTask && grammarData.length === 0) {
+       return <div className="max-w-md mx-auto p-4 flex flex-col items-center justify-center h-64"><RotateCw className="text-[#5C56E1] animate-spin mb-3" size={32} /><p className="text-sm font-bold text-gray-600">Генерируем задание...</p></div>;
+    }
+    const current = grammarData[currentIndex];
+    const sentenceParts = current?.sentence?.split('[gap]') || ["", ""];
+    
+    return (
+      <div className="max-w-md mx-auto p-4 space-y-4 animate-in slide-in-from-bottom-2 duration-300">
+        <div className="flex justify-between items-center px-1">
+          <button onClick={() => setScreen('home')} className="flex items-center text-gray-500 text-xs hover:text-gray-800 transition-colors font-medium"><ChevronLeft size={16}/> Меню</button>
+          
+          <div className="flex gap-2">
+            <button onClick={() => generateAiGrammarTask(true)} disabled={isGeneratingTask} className="bg-amber-50 px-3 py-1.5 rounded-full text-amber-600 font-bold text-[9px] flex items-center gap-1 border border-amber-100 transition-all hover:bg-amber-100">
+              <Zap size={10} className={isGeneratingTask ? "animate-pulse" : ""} /> Уровень B1
+            </button>
+            <button onClick={() => generateAiGrammarTask(false)} disabled={isGeneratingTask} className="bg-indigo-50 px-3 py-1.5 rounded-full text-[#5C56E1] font-bold text-[9px] flex items-center gap-1 border border-indigo-100 transition-all hover:bg-indigo-100">
+              {isGeneratingTask ? <RotateCw size={10} className="animate-spin" /> : <RefreshCcw size={10} />} Обновить
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white p-6 rounded-[28px] shadow-lg border border-gray-50 relative overflow-visible">
+          {current?.marker && (
+            <div className="absolute -top-2 -right-2 bg-indigo-600 text-white px-2 py-1 rounded-lg shadow-md flex items-center gap-1.5 z-10 border-2 border-white">
+              <Clock size={10} />
+              <span className="text-[9px] font-bold uppercase tracking-wider">{current.marker}</span>
+            </div>
+          )}
+
+          <div className="text-center mb-6">
+            <h3 className="text-indigo-400 font-bold text-[10px] mb-1.5 uppercase tracking-wide">Ситуация:</h3>
+            <p className="text-sm text-[#2D336B] font-medium leading-relaxed bg-indigo-50/40 p-3 rounded-xl">
+              {current?.context}
+            </p>
+          </div>
+          
+          <div className="text-center mb-6 border-t border-gray-50 pt-6">
+            <div className="text-lg leading-relaxed text-[#2D336B] font-medium mb-1">
+              {sentenceParts[0]}
+              <span className="mx-1 border-b-2 border-indigo-200 px-1 text-indigo-600 italic">
+                {practiceResult?.status === 'correct' ? current.correctAnswer : '...'}
+              </span>
+              <span className="text-gray-400 font-normal text-sm">({current?.infinitive})</span>
+              {sentenceParts[1]}
+            </div>
+            {current?.sentenceTranslation && (
+              <p className="text-gray-400 text-xs italic">— {current.sentenceTranslation}</p>
+            )}
+          </div>
+
+          <div className="space-y-4">
+            {!practiceResult ? (
+              <div className="flex flex-col gap-2">
+                <input 
+                  type="text" 
+                  value={inputValue} 
+                  onChange={(e) => setInputValue(e.target.value)} 
+                  onKeyPress={(e) => e.key === 'Enter' && inputValue.trim() && handleCheckGrammar()}
+                  className={`w-full p-4 bg-gray-50 border-2 border-gray-100 rounded-2xl text-center font-bold text-[#2D336B] focus:border-[#5C56E1] outline-none transition-all text-lg ${isGeneratingTask ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  placeholder={isGeneratingTask ? "Генерация..." : "Ответ..."}
+                  disabled={isGeneratingTask}
+                  autoFocus
+                />
+                <button onClick={handleCheckGrammar} disabled={!inputValue.trim()} className="w-full bg-[#5C56E1] text-white py-4 rounded-2xl font-bold shadow-lg shadow-indigo-100 hover:bg-[#4A44C9] disabled:opacity-50 transition-all active:scale-[0.98]">
+                  Проверить
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className={`p-4 rounded-2xl flex items-start gap-3 border ${practiceResult.status === 'correct' ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
+                  {practiceResult.status === 'correct' ? <CheckCircle2 className="text-green-500 shrink-0" size={20}/> : <XCircle className="text-red-500 shrink-0" size={20}/>}
+                  <div className="text-sm">
+                    <p className={`font-bold mb-0.5 ${practiceResult.status === 'correct' ? 'text-green-700' : 'text-red-700'}`}>
+                      {practiceResult.status === 'correct' ? 'Верно!' : `Правильно: ${current.correctAnswer}`}
+                    </p>
+                    <p className="text-gray-600 leading-snug">{practiceResult.feedback}</p>
+                  </div>
+                </div>
+                <button onClick={() => nextItem('grammar')} className="w-full bg-[#2D336B] text-white py-4 rounded-2xl font-bold shadow-md hover:bg-[#1A1C3D] transition-all">
+                  Далее
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const PracticeScreen = () => {
+    if (isFinished) return <FinishedScreen />;
+    const current = vocabularyData[currentIndex];
+    if (!current) return null;
+    const sentenceParts = (current.gapSentence || '[gap]').split('[gap]');
+
+    return (
+      <div className="max-w-md mx-auto p-4 space-y-4 animate-in fade-in duration-500">
+        <div className="flex justify-between items-center">
+          <button onClick={() => setScreen('home')} className="flex items-center text-gray-500 text-sm font-medium hover:text-indigo-600 transition-colors">
+            <ChevronLeft size={18} /> Меню
+          </button>
+          {!practiceResult && (
+            <button 
+              onClick={() => nextItem('vocabulary')}
+              className="flex items-center gap-1.5 text-gray-400 hover:text-indigo-500 transition-colors font-bold text-xs uppercase tracking-tight bg-white px-3 py-1.5 rounded-xl border border-gray-100 shadow-sm"
+            >
+              Пропустить <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
+        
+        <div className="bg-white p-6 rounded-[28px] shadow-lg border border-gray-50 text-center relative overflow-hidden">
+          <div className="absolute top-0 left-0 w-full h-1 bg-gray-50">
+            <div className="h-full bg-indigo-500 transition-all duration-500" style={{ width: `${((currentIndex + 1) / vocabularyData.length) * 100}%` }}></div>
+          </div>
+
+          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-4">Вставьте слово</p>
+          
+          <div className="text-lg text-[#2D336B] mb-2 font-medium leading-relaxed">
+            {sentenceParts[0]}
+            <span className={`mx-1 border-b-2 px-1 font-bold transition-colors ${practiceResult ? (practiceResult.status === 'correct' ? 'text-green-600 border-green-200' : 'text-red-600 border-red-200') : 'text-indigo-600 border-indigo-100'}`}>
+              {inputValue || '...'}
+            </span>
+            {sentenceParts[1]}
+          </div>
+          <p className="text-gray-400 text-sm italic mb-8">— {current.translation}</p>
+          
+          {!practiceResult && (
+            <div className="mb-8">
+               <div className="flex items-center justify-center gap-1.5 mb-3 text-[10px] font-bold text-gray-300 uppercase tracking-tight">
+                 <Info size={10} /> Варианты слов
+               </div>
+               <div className="flex flex-wrap justify-center gap-2">
+                 {practiceOptions.map((opt, i) => (
+                   <span key={i} className="px-3 py-1.5 bg-gray-50 border border-gray-100 text-gray-400 rounded-lg text-xs font-bold select-none cursor-default">
+                     {opt}
+                   </span>
+                 ))}
+               </div>
+            </div>
+          )}
+
+          {!practiceResult ? (
+            <div className="space-y-3">
+              <input 
+                type="text" 
+                value={inputValue} 
+                onChange={e => setInputValue(e.target.value)} 
+                onKeyPress={(e) => e.key === 'Enter' && inputValue.trim() && handleCheckPractice()}
+                className="w-full p-4 bg-gray-50 border-2 border-gray-100 rounded-2xl text-center outline-none focus:border-indigo-400 focus:bg-white transition-all text-lg font-bold text-[#2D336B]" 
+                placeholder="Напишите слово..."
+                autoFocus
+              />
+              <button onClick={handleCheckPractice} disabled={!inputValue.trim()} className="w-full bg-[#5C56E1] text-white py-4 rounded-2xl font-bold shadow-lg shadow-indigo-100 hover:bg-[#4A44C9] disabled:opacity-50 transition-all active:scale-[0.98]">
+                Проверить
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4 animate-in zoom-in-95 duration-200">
+              <div className={`p-4 rounded-2xl flex items-start gap-3 border text-left ${practiceResult.status === 'correct' ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
+                {practiceResult.status === 'correct' ? <CheckCircle2 className="text-green-500 shrink-0" size={20}/> : <XCircle className="text-red-500 shrink-0" size={20}/>}
+                <div>
+                  <p className={`font-bold text-sm ${practiceResult.status === 'correct' ? 'text-green-700' : 'text-red-700'}`}>
+                    {practiceResult.feedback}
+                  </p>
+                  {practiceResult.status === 'correct' && current.gapSentenceTranslation && (
+                    <p className="text-xs text-green-600 mt-1 italic">— {current.gapSentenceTranslation}</p>
+                  )}
+                  {practiceResult.status === 'wrong' && <p className="text-xs text-gray-500 mt-0.5">{current.explanation}</p>}
+                </div>
+              </div>
+              <button onClick={() => nextItem('vocabulary')} className="w-full bg-[#2D336B] text-white py-4 rounded-2xl font-bold shadow-md hover:bg-[#1A1C3D] transition-all flex items-center justify-center gap-2">
+                Далее <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const CardsScreen = () => {
+    if (isFinished) return <FinishedScreen />;
+    const current = vocabularyData[currentIndex];
+    if (!current) return null;
+    return (
+      <div className="max-w-md mx-auto p-4 space-y-4">
+        <button onClick={() => setScreen('home')} className="flex items-center text-gray-500 text-sm hover:text-indigo-600 transition-colors font-medium"><ChevronLeft size={16}/> Меню</button>
+        <div className="perspective-1000 w-full h-[380px] cursor-pointer" onClick={() => setIsFlipped(!isFlipped)}>
+          <div className={`relative w-full h-full transition-transform duration-500 [transform-style:preserve-3d] ${isFlipped ? '[transform:rotateY(180deg)]' : ''}`}>
+            <div className="absolute inset-0 bg-white rounded-[32px] shadow-lg flex flex-col items-center justify-center p-6 border border-gray-50 [backface-visibility:hidden]">
+              <div className="absolute top-6 text-[10px] font-bold text-gray-300 uppercase tracking-[0.2em]">English Word</div>
+              <h2 className="text-4xl font-black text-[#2D336B] mb-6 text-center">{current.word}</h2>
+              <button onClick={(e) => { e.stopPropagation(); playAudio(current.word); }} className="p-4 bg-indigo-50 rounded-2xl text-[#5C56E1] active:scale-90 transition-all hover:bg-indigo-100">
+                <Volume2 size={24} />
+              </button>
+              <p className="absolute bottom-6 text-xs text-gray-400 font-medium">Нажмите, чтобы перевернуть</p>
+            </div>
+            <div className="absolute inset-0 bg-[#2D336B] rounded-[32px] shadow-xl flex flex-col items-center justify-center p-8 text-white [backface-visibility:hidden] [transform:rotateY(180deg)]">
+              <div className="absolute top-6 text-[10px] font-bold text-white/30 uppercase tracking-[0.2em]">Translation</div>
+              <h3 className="text-4xl font-bold text-center">{current.translation}</h3>
+              <button onClick={(e) => { e.stopPropagation(); nextItem('vocabulary'); }} className="absolute bottom-8 left-8 right-8 bg-white text-[#2D336B] py-4 rounded-2xl font-black shadow-lg hover:bg-gray-100 transition-all flex items-center justify-center gap-2 active:scale-95">
+                Следующее слово <ChevronRight size={18} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const FinishedScreen = () => (
+    <div className="max-w-md mx-auto p-8 text-center bg-white rounded-[32px] shadow-lg animate-in zoom-in duration-300">
+      <div className="w-24 h-24 bg-yellow-100 rounded-full flex items-center justify-center mx-auto mb-6 shadow-inner">
+        <PartyPopper size={48} className="text-yellow-600" />
+      </div>
+      <h2 className="text-2xl font-black text-[#2D336B] mb-2">Блестяще!</h2>
+      <p className="text-gray-400 text-sm mb-10 font-medium px-4">Вы успешно прошли все карточки. Закрепим результат?</p>
+      <div className="flex flex-col gap-3">
+        <button onClick={restartSession} className="w-full bg-[#5C56E1] text-white py-4 rounded-2xl font-bold shadow-xl shadow-indigo-100 hover:bg-[#4A44C9] transition-all flex items-center justify-center gap-2 active:scale-95">
+          <RotateCw size={18} /> Повторить сначала
+        </button>
+        <button onClick={() => { setScreen('home'); setIsFinished(false); }} className="w-full bg-gray-50 text-gray-500 py-4 rounded-2xl font-bold hover:bg-gray-100 transition-all active:scale-95">
+          Вернуться в меню
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFF] font-sans text-gray-900 py-6 px-4">
+      <style>{`
+        .perspective-1000 { perspective: 1000px; }
+        .scrollbar-thin::-webkit-scrollbar { width: 6px; }
+        .scrollbar-thin::-webkit-scrollbar-thumb { background: #EEF2FF; border-radius: 10px; }
+        .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+      `}</style>
+      
+      <DictionaryWindow 
+        isOpen={isDictionaryOpen}
+        onClose={() => setIsDictionaryOpen(false)}
+        vocabularyData={vocabularyData}
+        isAddingWord={isAddingWord}
+        setIsAddingWord={setIsAddingWord}
+        editingId={editingId}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        newWordData={newWordData}
+        setNewWordData={setNewWordData}
+        handleSaveWord={handleSaveWord}
+        deleteWord={deleteWord}
+        editWord={editWord}
+        resetWordForm={resetWordForm}
+        playAudio={playAudio}
+        handleFileUpload={handleFileUpload}
+        isUploading={isUploading}
+        isGeneratingAI={isGeneratingAI}
+        handleAIFill={handleAIFill}
+      />
+
+      <main className="pb-10">
+        {screen === 'home' && <HomeScreen />}
+        {screen === 'cards' && <CardsScreen />}
+        {screen === 'practice' && <PracticeScreen />}
+        {screen === 'grammar' && <GrammarScreen />}
+      </main>
+    </div>
+  );
+}
